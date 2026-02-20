@@ -27,6 +27,12 @@
 
 namespace myslam 
 {
+struct Measurement
+{
+    Measurement ( Eigen::Vector3d p, float g ) : pos_world ( p ), grayscale ( g ) {}
+    Eigen::Vector3d pos_world;
+    float grayscale;
+};
 class VisualOdometry
 {
 public:
@@ -71,6 +77,7 @@ public: // functions
     ~VisualOdometry();
     
     bool addFrame( Frame::Ptr frame );      // add a new frame 
+    bool addFrame2( Frame::Ptr frame ); // same but used direct metho
     
 protected:  
     // inner operation 
@@ -86,7 +93,12 @@ protected:
     bool checkKeyFrame();
     
     double getViewAngle( Frame::Ptr frame, MapPoint::Ptr point );
-    
+   
+
+//    cv::Mat gray;
+//    bool poseEstimationDirect();
+//    void semi_dense_extract();
+//    std::vector<Measurement> measurements;
 };
 }
 

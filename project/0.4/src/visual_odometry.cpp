@@ -16,7 +16,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  *
  */
-
+#define BOOST_TIMER_ENABLE_DEPRECATED
 #include <opencv2/highgui/highgui.hpp>
 #include <opencv2/imgproc/imgproc.hpp>
 #include <opencv2/calib3d/calib3d.hpp>
@@ -30,338 +30,462 @@
 namespace myslam
 {
 
-VisualOdometry::VisualOdometry() :
-    state_ ( INITIALIZING ), ref_ ( nullptr ), curr_ ( nullptr ), map_ ( new Map ), num_lost_ ( 0 ), num_inliers_ ( 0 ), matcher_flann_ ( new cv::flann::LshIndexParams ( 5,10,2 ) )
-{
-    num_of_features_    = Config::get<int> ( "number_of_features" );
-    scale_factor_       = Config::get<double> ( "scale_factor" );
-    level_pyramid_      = Config::get<int> ( "level_pyramid" );
-    match_ratio_        = Config::get<float> ( "match_ratio" );
-    max_num_lost_       = Config::get<float> ( "max_num_lost" );
-    min_inliers_        = Config::get<int> ( "min_inliers" );
-    key_frame_min_rot   = Config::get<double> ( "keyframe_rotation" );
-    key_frame_min_trans = Config::get<double> ( "keyframe_translation" );
-    map_point_erase_ratio_ = Config::get<double> ( "map_point_erase_ratio" );
-    orb_ = cv::ORB::create ( num_of_features_, scale_factor_, level_pyramid_ );
-}
-
-VisualOdometry::~VisualOdometry()
-{
-
-}
-
-bool VisualOdometry::addFrame ( Frame::Ptr frame )
-{
-    switch ( state_ )
+    VisualOdometry::VisualOdometry() : state_(INITIALIZING), ref_(nullptr), curr_(nullptr), map_(new Map), num_lost_(0), num_inliers_(0), matcher_flann_(new cv::flann::LshIndexParams(5, 10, 2))
     {
-    case INITIALIZING:
-    {
-        state_ = OK;
-        curr_ = ref_ = frame;
-        // extract features from first frame and add them into map
-        extractKeyPoints();
-        computeDescriptors();
-        addKeyFrame();      // the first frame is a key-frame
-        break;
+        num_of_features_ = Config::get<int>("number_of_features");
+        scale_factor_ = Config::get<double>("scale_factor");
+        level_pyramid_ = Config::get<int>("level_pyramid");
+        match_ratio_ = Config::get<float>("match_ratio");
+        max_num_lost_ = Config::get<float>("max_num_lost");
+        min_inliers_ = Config::get<int>("min_inliers");
+        key_frame_min_rot = Config::get<double>("keyframe_rotation");
+        key_frame_min_trans = Config::get<double>("keyframe_translation");
+        map_point_erase_ratio_ = Config::get<double>("map_point_erase_ratio");
+        orb_ = cv::ORB::create(num_of_features_, scale_factor_, level_pyramid_);
     }
-    case OK:
+
+    VisualOdometry::~VisualOdometry()
     {
-        curr_ = frame;
-        curr_->T_c_w_ = ref_->T_c_w_;
-        extractKeyPoints();
-        computeDescriptors();
-        featureMatching();
-        poseEstimationPnP();
-        if ( checkEstimatedPose() == true ) // a good estimation
+    }
+
+    bool VisualOdometry::addFrame(Frame::Ptr frame)
+    {
+        switch (state_)
         {
-            curr_->T_c_w_ = T_c_w_estimated_;
-            optimizeMap();
-            num_lost_ = 0;
-            if ( checkKeyFrame() == true ) // is a key-frame
+        case INITIALIZING:
+        {
+            state_ = OK;
+            curr_ = ref_ = frame;
+            // extract features from first frame and add them into map
+            extractKeyPoints();
+            computeDescriptors();
+            addKeyFrame(); // the first frame is a key-frame
+            break;
+        }
+        case OK:
+        {
+            curr_ = frame;
+            curr_->T_c_w_ = ref_->T_c_w_;
+            extractKeyPoints();
+            computeDescriptors();
+            featureMatching();
+            poseEstimationPnP();
+            if (checkEstimatedPose() == true) // a good estimation
             {
-                addKeyFrame();
+                curr_->T_c_w_ = T_c_w_estimated_;
+                optimizeMap();
+                num_lost_ = 0;
+                if (checkKeyFrame() == true) // is a key-frame
+                {
+                    addKeyFrame();
+                }
+            }
+            else // bad estimation due to various reasons
+            {
+                num_lost_++;
+                if (num_lost_ > max_num_lost_)
+                {
+                    state_ = LOST;
+                }
+                return false;
+            }
+            break;
+        }
+        case LOST:
+        {
+            cout << "vo has lost." << endl;
+            break;
+        }
+        }
+
+        return true;
+    }
+
+//    bool VisualOdometry::addFrame2(Frame::Ptr frame)
+//    {
+//        switch (state_)
+//        {
+//        case INITIALIZING:
+//        {
+//            state_ = OK;
+//            curr_ = ref_ = frame;
+//            // extract features from first frame and add them into map
+//            semi_dense_extract();
+//            addKeyFrame(); // the first frame is a key-frame
+//            break;
+//        }
+//        case OK:
+//        {
+//            curr_ = frame;
+//            curr_->T_c_w_ = ref_->T_c_w_;
+//
+//            //??
+//            poseEstimationDirect();
+//            if (checkEstimatedPose() == true) // a good estimation
+//            {
+//                curr_->T_c_w_ = T_c_w_estimated_;
+//                optimizeMap();
+//                num_lost_ = 0;
+//                if (checkKeyFrame() == true) // is a key-frame
+//                {
+//                    addKeyFrame();
+//                }
+//            }
+//            else // bad estimation due to various reasons
+//            {
+//                num_lost_++;
+//                if (num_lost_ > max_num_lost_)
+//                {
+//                    state_ = LOST;
+//                }
+//                return false;
+//            }
+//            break;
+//        }
+//        case LOST:
+//        {
+//            cout << "vo has lost." << endl;
+//            break;
+//        }
+//        }
+//
+//        return true;
+//    }
+//    inline Eigen::Vector3d project2Dto3D(int x, int y, int d, float fx, float fy, float cx, float cy, float scale)
+//    {
+//        float zz = float(d) / scale;
+//        float xx = zz * (x - cx) / fx;
+//        float yy = zz * (y - cy) / fy;
+//        return Eigen::Vector3d(xx, yy, zz);
+//    }
+//
+//    inline Eigen::Vector2d project3Dto2D(float x, float y, float z, float fx, float fy, float cx, float cy)
+//    {
+//        float u = fx * x / z + cx;
+//        float v = fy * y / z + cy;
+//        return Eigen::Vector2d(u, v);
+//    }
+//
+//    void VisualOdometry::semi_dense_extract()
+//    {
+//        cv::cvtColor(curr_->color_, gray, cv::COLOR_BGR2GRAY);
+//        // select the pixels with high gradiants
+//        for (int x = 10; x < gray.cols - 10; x++)
+//            for (int y = 10; y < gray.rows - 10; y++)
+//            {
+//                Eigen::Vector2d delta(
+//                    gray.ptr<uchar>(y)[x + 1] - gray.ptr<uchar>(y)[x - 1],
+//                    gray.ptr<uchar>(y + 1)[x] - gray.ptr<uchar>(y - 1)[x]);
+//                if (delta.norm() < 50)
+//                    continue;
+//                ushort d = curr_->depth_.ptr<ushort>(y)[x];
+//                if (d == 0)
+//                    continue;
+//                Eigen::Vector3d p3d = project2Dto3D(x, y, d, ref_->camera_->fx_, ref_->camera_->fy_, ref_->camera_->cx_, ref_->camera_->cy_, ref_->camera_->depth_scale_);
+//                float grayscale = float(gray.ptr<uchar>(y)[x]);
+//                measurements.push_back(myslam::Measurement(p3d, grayscale));
+//            }
+//    }
+//
+//    bool VisualOdometry::poseEstimationDirect()
+//    {
+//        // 初始化g2o
+//        typedef g2o::BlockSolver<g2o::BlockSolverTraits<6, 1>> DirectBlock; // 求解的向量是6＊1的
+//        DirectBlock::LinearSolverType *linearSolver = new g2o::LinearSolverDense<DirectBlock::PoseMatrixType>();
+//        DirectBlock *solver_ptr = new DirectBlock(unique_ptr<DirectBlock::LinearSolverType>(linearSolver));
+//        // g2o::OptimizationAlgorithmGaussNewton* solver = new g2o::OptimizationAlgorithmGaussNewton( solver_ptr ); // G-N
+//        g2o::OptimizationAlgorithmLevenberg *solver = new g2o::OptimizationAlgorithmLevenberg(unique_ptr<DirectBlock>(solver_ptr)); // L-M
+//        g2o::SparseOptimizer optimizer;
+//        optimizer.setAlgorithm(solver);
+//        optimizer.setVerbose(true);
+//
+//        g2o::VertexSE3Expmap *pose = new g2o::VertexSE3Expmap();
+//        pose->setEstimate(g2o::SE3Quat(T_c_w_estimated_.rotationMatrix(), T_c_w_estimated_.translation()));
+//        pose->setId(0);
+//        optimizer.addVertex(pose);
+//
+//        // 添加边
+//        int id = 1;
+//        Eigen::Matrix3f K;
+//        K << ref_->camera_->fx_, 0.f, ref_->camera_->cx_, 0.f, ref_->camera_->fy_, ref_->camera_->cy_, 0.f, 0.f, 1.0f;
+//        for (Measurement m : measurements)
+//        {
+//            EdgeSE3ProjectDirect *edge = new myslam::EdgeSE3ProjectDirect(
+//                m.pos_world,
+//                K(0, 0), K(1, 1), K(0, 2), K(1, 2), &gray);
+//            edge->setVertex(0, pose);
+//            edge->setMeasurement(m.grayscale);
+//            edge->setInformation(Eigen::Matrix<double, 1, 1>::Identity());
+//            edge->setId(id++);
+//            optimizer.addEdge(edge);
+//        }
+//        cout << "edges in graph: " << optimizer.edges().size() << endl;
+//        optimizer.initializeOptimization();
+//        optimizer.optimize(30);
+//
+//        T_c_w_estimated_ = SE3(
+//            pose->estimate().rotation(),
+//            pose->estimate().translation());
+//    }
+
+    void VisualOdometry::extractKeyPoints()
+    {
+        boost::timer timer;
+        orb_->detect(curr_->color_, keypoints_curr_);
+        cout << "extract keypoints cost time: " << timer.elapsed() << endl;
+    }
+
+    void VisualOdometry::computeDescriptors()
+    {
+        boost::timer timer;
+        orb_->compute(curr_->color_, keypoints_curr_, descriptors_curr_);
+        cout << "descriptor computation cost time: " << timer.elapsed() << endl;
+    }
+
+    void VisualOdometry::featureMatching()
+    {
+        boost::timer timer;
+        vector<cv::DMatch> matches;
+        // select the candidates in map
+        Mat desp_map;
+        vector<MapPoint::Ptr> candidate;
+        for (auto &allpoints : map_->map_points_)
+        {
+            MapPoint::Ptr &p = allpoints.second;
+            // check if p in curr frame image
+            if (curr_->isInFrame(p->pos_))
+            {
+                // add to candidate
+                p->visible_times_++;
+                candidate.push_back(p);
+                desp_map.push_back(p->descriptor_);
             }
         }
-        else // bad estimation due to various reasons
+
+        matcher_flann_.match(desp_map, descriptors_curr_, matches);
+        // select the best matches
+        float min_dis = std::min_element(
+                            matches.begin(), matches.end(),
+                            [](const cv::DMatch &m1, const cv::DMatch &m2)
+                            {
+                                return m1.distance < m2.distance;
+                            })
+                            ->distance;
+
+        match_3dpts_.clear();
+        match_2dkp_index_.clear();
+        for (cv::DMatch &m : matches)
         {
-            num_lost_++;
-            if ( num_lost_ > max_num_lost_ )
+            if (m.distance < max<float>(min_dis * match_ratio_, 30.0))
             {
-                state_ = LOST;
+                match_3dpts_.push_back(candidate[m.queryIdx]);
+                match_2dkp_index_.push_back(m.trainIdx);
             }
+        }
+        cout << "good matches: " << match_3dpts_.size() << endl;
+        cout << "match cost time: " << timer.elapsed() << endl;
+    }
+
+    void VisualOdometry::poseEstimationPnP()
+    {
+        // construct the 3d 2d observations
+        vector<cv::Point3f> pts3d;
+        vector<cv::Point2f> pts2d;
+
+        for (int index : match_2dkp_index_)
+        {
+            pts2d.push_back(keypoints_curr_[index].pt);
+        }
+        for (MapPoint::Ptr pt : match_3dpts_)
+        {
+            pts3d.push_back(pt->getPositionCV());
+        }
+
+        Mat K = (cv::Mat_<double>(3, 3) << ref_->camera_->fx_, 0, ref_->camera_->cx_,
+                 0, ref_->camera_->fy_, ref_->camera_->cy_,
+                 0, 0, 1);
+        Mat rvec, tvec, inliers;
+        cv::solvePnPRansac(pts3d, pts2d, K, Mat(), rvec, tvec, false, 100, 4.0, 0.99, inliers);
+        num_inliers_ = inliers.rows;
+        cout << "pnp inliers: " << num_inliers_ << endl;
+
+        // cv mat to eigen mat coversion
+        Mat cv_R;
+        Eigen::MatrixXd eigen_R;
+        cv::Rodrigues(rvec, cv_R);
+        cv::cv2eigen(cv_R, eigen_R);
+
+        T_c_w_estimated_ = SE3(
+            SO3(eigen_R),
+            Vector3d(tvec.at<double>(0, 0), tvec.at<double>(1, 0), tvec.at<double>(2, 0)));
+
+        // using bundle adjustment to optimize the pose
+        typedef g2o::BlockSolver<g2o::BlockSolverTraits<6, 2>> Block;
+        std::unique_ptr<Block::LinearSolverType> linearSolver(new g2o::LinearSolverDense<Block::PoseMatrixType>());
+        std::unique_ptr<Block> solver_ptr(new Block(std::move(linearSolver)));
+        g2o::OptimizationAlgorithmLevenberg *solver = new g2o::OptimizationAlgorithmLevenberg(std::move(solver_ptr));
+        g2o::SparseOptimizer optimizer;
+        optimizer.setAlgorithm(solver);
+
+        g2o::VertexSE3Expmap *pose = new g2o::VertexSE3Expmap();
+        pose->setId(0);
+        pose->setEstimate(g2o::SE3Quat(
+            T_c_w_estimated_.rotationMatrix(), T_c_w_estimated_.translation()));
+        optimizer.addVertex(pose);
+
+        // edges
+        for (int i = 0; i < inliers.rows; i++)
+        {
+            int index = inliers.at<int>(i, 0);
+            // 3D -> 2D projection
+            EdgeProjectXYZ2UVPoseOnly *edge = new EdgeProjectXYZ2UVPoseOnly();
+            edge->setId(i);
+            edge->setVertex(0, pose);
+            edge->camera_ = curr_->camera_.get();
+            edge->point_ = Vector3d(pts3d[index].x, pts3d[index].y, pts3d[index].z);
+            edge->setMeasurement(Vector2d(pts2d[index].x, pts2d[index].y));
+            edge->setInformation(Eigen::Matrix2d::Identity());
+            optimizer.addEdge(edge);
+            // set the inlier map points
+            match_3dpts_[index]->matched_times_++;
+        }
+
+        optimizer.initializeOptimization();
+        optimizer.optimize(10);
+
+        T_c_w_estimated_ = SE3(
+            pose->estimate().rotation(),
+            pose->estimate().translation());
+
+        cout << "T_c_w_estimated_: " << endl
+             << T_c_w_estimated_.matrix() << endl;
+    }
+
+    bool VisualOdometry::checkEstimatedPose()
+    {
+        // check if the estimated pose is good
+        if (num_inliers_ < min_inliers_)
+        {
+            cout << "reject because inlier is too small: " << num_inliers_ << endl;
             return false;
         }
-        break;
-    }
-    case LOST:
-    {
-        cout<<"vo has lost."<<endl;
-        break;
-    }
-    }
-
-    return true;
-}
-
-void VisualOdometry::extractKeyPoints()
-{
-    boost::timer timer;
-    orb_->detect ( curr_->color_, keypoints_curr_ );
-    cout<<"extract keypoints cost time: "<<timer.elapsed() <<endl;
-}
-
-void VisualOdometry::computeDescriptors()
-{
-    boost::timer timer;
-    orb_->compute ( curr_->color_, keypoints_curr_, descriptors_curr_ );
-    cout<<"descriptor computation cost time: "<<timer.elapsed() <<endl;
-}
-
-void VisualOdometry::featureMatching()
-{
-    boost::timer timer;
-    vector<cv::DMatch> matches;
-    // select the candidates in map 
-    Mat desp_map;
-    vector<MapPoint::Ptr> candidate;
-    for ( auto& allpoints: map_->map_points_ )
-    {
-        MapPoint::Ptr& p = allpoints.second;
-        // check if p in curr frame image 
-        if ( curr_->isInFrame(p->pos_) )
+        // if the motion is too large, it is probably wrong
+        SE3 T_r_c = ref_->T_c_w_ * T_c_w_estimated_.inverse();
+        Sophus::Vector6d d = T_r_c.log();
+        if (d.norm() > 5.0)
         {
-            // add to candidate 
-            p->visible_times_++;
-            candidate.push_back( p );
-            desp_map.push_back( p->descriptor_ );
+            cout << "reject because motion is too large: " << d.norm() << endl;
+            return false;
         }
-    }
-    
-    matcher_flann_.match ( desp_map, descriptors_curr_, matches );
-    // select the best matches
-    float min_dis = std::min_element (
-                        matches.begin(), matches.end(),
-                        [] ( const cv::DMatch& m1, const cv::DMatch& m2 )
-    {
-        return m1.distance < m2.distance;
-    } )->distance;
-
-    match_3dpts_.clear();
-    match_2dkp_index_.clear();
-    for ( cv::DMatch& m : matches )
-    {
-        if ( m.distance < max<float> ( min_dis*match_ratio_, 30.0 ) )
-        {
-            match_3dpts_.push_back( candidate[m.queryIdx] );
-            match_2dkp_index_.push_back( m.trainIdx );
-        }
-    }
-    cout<<"good matches: "<<match_3dpts_.size() <<endl;
-    cout<<"match cost time: "<<timer.elapsed() <<endl;
-}
-
-void VisualOdometry::poseEstimationPnP()
-{
-    // construct the 3d 2d observations
-    vector<cv::Point3f> pts3d;
-    vector<cv::Point2f> pts2d;
-
-    for ( int index:match_2dkp_index_ )
-    {
-        pts2d.push_back ( keypoints_curr_[index].pt );
-    }
-    for ( MapPoint::Ptr pt:match_3dpts_ )
-    {
-        pts3d.push_back( pt->getPositionCV() );
-    }
-
-    Mat K = ( cv::Mat_<double> ( 3,3 ) <<
-              ref_->camera_->fx_, 0, ref_->camera_->cx_,
-              0, ref_->camera_->fy_, ref_->camera_->cy_,
-              0,0,1
-            );
-    Mat rvec, tvec, inliers;
-    cv::solvePnPRansac ( pts3d, pts2d, K, Mat(), rvec, tvec, false, 100, 4.0, 0.99, inliers );
-    num_inliers_ = inliers.rows;
-    cout<<"pnp inliers: "<<num_inliers_<<endl;
-    T_c_w_estimated_ = SE3 (
-                           SO3 ( rvec.at<double> ( 0,0 ), rvec.at<double> ( 1,0 ), rvec.at<double> ( 2,0 ) ),
-                           Vector3d ( tvec.at<double> ( 0,0 ), tvec.at<double> ( 1,0 ), tvec.at<double> ( 2,0 ) )
-                       );
-
-    // using bundle adjustment to optimize the pose
-    typedef g2o::BlockSolver<g2o::BlockSolverTraits<6,2>> Block;
-    Block::LinearSolverType* linearSolver = new g2o::LinearSolverDense<Block::PoseMatrixType>();
-    Block* solver_ptr = new Block ( linearSolver );
-    g2o::OptimizationAlgorithmLevenberg* solver = new g2o::OptimizationAlgorithmLevenberg ( solver_ptr );
-    g2o::SparseOptimizer optimizer;
-    optimizer.setAlgorithm ( solver );
-
-    g2o::VertexSE3Expmap* pose = new g2o::VertexSE3Expmap();
-    pose->setId ( 0 );
-    pose->setEstimate ( g2o::SE3Quat (
-        T_c_w_estimated_.rotation_matrix(), T_c_w_estimated_.translation()
-    ));
-    optimizer.addVertex ( pose );
-
-    // edges
-    for ( int i=0; i<inliers.rows; i++ )
-    {
-        int index = inliers.at<int> ( i,0 );
-        // 3D -> 2D projection
-        EdgeProjectXYZ2UVPoseOnly* edge = new EdgeProjectXYZ2UVPoseOnly();
-        edge->setId ( i );
-        edge->setVertex ( 0, pose );
-        edge->camera_ = curr_->camera_.get();
-        edge->point_ = Vector3d ( pts3d[index].x, pts3d[index].y, pts3d[index].z );
-        edge->setMeasurement ( Vector2d ( pts2d[index].x, pts2d[index].y ) );
-        edge->setInformation ( Eigen::Matrix2d::Identity() );
-        optimizer.addEdge ( edge );
-        // set the inlier map points 
-        match_3dpts_[index]->matched_times_++;
-    }
-
-    optimizer.initializeOptimization();
-    optimizer.optimize ( 10 );
-
-    T_c_w_estimated_ = SE3 (
-        pose->estimate().rotation(),
-        pose->estimate().translation()
-    );
-    
-    cout<<"T_c_w_estimated_: "<<endl<<T_c_w_estimated_.matrix()<<endl;
-}
-
-bool VisualOdometry::checkEstimatedPose()
-{
-    // check if the estimated pose is good
-    if ( num_inliers_ < min_inliers_ )
-    {
-        cout<<"reject because inlier is too small: "<<num_inliers_<<endl;
-        return false;
-    }
-    // if the motion is too large, it is probably wrong
-    SE3 T_r_c = ref_->T_c_w_ * T_c_w_estimated_.inverse();
-    Sophus::Vector6d d = T_r_c.log();
-    if ( d.norm() > 5.0 )
-    {
-        cout<<"reject because motion is too large: "<<d.norm() <<endl;
-        return false;
-    }
-    return true;
-}
-
-bool VisualOdometry::checkKeyFrame()
-{
-    SE3 T_r_c = ref_->T_c_w_ * T_c_w_estimated_.inverse();
-    Sophus::Vector6d d = T_r_c.log();
-    Vector3d trans = d.head<3>();
-    Vector3d rot = d.tail<3>();
-    if ( rot.norm() >key_frame_min_rot || trans.norm() >key_frame_min_trans )
         return true;
-    return false;
-}
+    }
 
-void VisualOdometry::addKeyFrame()
-{
-    if ( map_->keyframes_.empty() )
+    bool VisualOdometry::checkKeyFrame()
     {
-        // first key-frame, add all 3d points into map
-        for ( size_t i=0; i<keypoints_curr_.size(); i++ )
+        SE3 T_r_c = ref_->T_c_w_ * T_c_w_estimated_.inverse();
+        Sophus::Vector6d d = T_r_c.log();
+        Vector3d trans = d.head<3>();
+        Vector3d rot = d.tail<3>();
+        if (rot.norm() > key_frame_min_rot || trans.norm() > key_frame_min_trans)
+            return true;
+        return false;
+    }
+
+    void VisualOdometry::addKeyFrame()
+    {
+        if (map_->keyframes_.empty())
         {
-            double d = curr_->findDepth ( keypoints_curr_[i] );
-            if ( d < 0 ) 
+            // first key-frame, add all 3d points into map
+            for (size_t i = 0; i < keypoints_curr_.size(); i++)
+            {
+                double d = curr_->findDepth(keypoints_curr_[i]);
+                if (d < 0)
+                    continue;
+                Vector3d p_world = ref_->camera_->pixel2world(
+                    Vector2d(keypoints_curr_[i].pt.x, keypoints_curr_[i].pt.y), curr_->T_c_w_, d);
+                Vector3d n = p_world - ref_->getCamCenter();
+                n.normalize();
+                MapPoint::Ptr map_point = MapPoint::createMapPoint(
+                    p_world, n, descriptors_curr_.row(i).clone(), curr_.get());
+                map_->insertMapPoint(map_point);
+            }
+        }
+
+        map_->insertKeyFrame(curr_);
+        ref_ = curr_;
+    }
+
+    void VisualOdometry::addMapPoints()
+    {
+        // add the new map points into map
+        vector<bool> matched(keypoints_curr_.size(), false);
+        for (int index : match_2dkp_index_)
+            matched[index] = true;
+        for (int i = 0; i < keypoints_curr_.size(); i++)
+        {
+            if (matched[i] == true)
                 continue;
-            Vector3d p_world = ref_->camera_->pixel2world (
-                Vector2d ( keypoints_curr_[i].pt.x, keypoints_curr_[i].pt.y ), curr_->T_c_w_, d
-            );
+            double d = curr_->findDepth(keypoints_curr_[i]);
+            if (d < 0)
+                continue;
+            Vector3d p_world = ref_->camera_->pixel2world(
+                Vector2d(keypoints_curr_[i].pt.x, keypoints_curr_[i].pt.y),
+                curr_->T_c_w_, d);
             Vector3d n = p_world - ref_->getCamCenter();
             n.normalize();
             MapPoint::Ptr map_point = MapPoint::createMapPoint(
-                p_world, n, descriptors_curr_.row(i).clone(), curr_.get()
-            );
-            map_->insertMapPoint( map_point );
+                p_world, n, descriptors_curr_.row(i).clone(), curr_.get());
+            map_->insertMapPoint(map_point);
         }
     }
-    
-    map_->insertKeyFrame ( curr_ );
-    ref_ = curr_;
-}
 
-void VisualOdometry::addMapPoints()
-{
-    // add the new map points into map
-    vector<bool> matched(keypoints_curr_.size(), false); 
-    for ( int index:match_2dkp_index_ )
-        matched[index] = true;
-    for ( int i=0; i<keypoints_curr_.size(); i++ )
+    void VisualOdometry::optimizeMap()
     {
-        if ( matched[i] == true )   
-            continue;
-        double d = curr_->findDepth ( keypoints_curr_[i] );
-        if ( d<0 )  
-            continue;
-        Vector3d p_world = ref_->camera_->pixel2world (
-            Vector2d ( keypoints_curr_[i].pt.x, keypoints_curr_[i].pt.y ), 
-            curr_->T_c_w_, d
-        );
-        Vector3d n = p_world - ref_->getCamCenter();
+        // remove the hardly seen and no visible points
+        for (auto iter = map_->map_points_.begin(); iter != map_->map_points_.end();)
+        {
+            if (!curr_->isInFrame(iter->second->pos_))
+            {
+                iter = map_->map_points_.erase(iter);
+                continue;
+            }
+            float match_ratio = float(iter->second->matched_times_) / iter->second->visible_times_;
+            if (match_ratio < map_point_erase_ratio_)
+            {
+                iter = map_->map_points_.erase(iter);
+                continue;
+            }
+
+            double angle = getViewAngle(curr_, iter->second);
+            if (angle > M_PI / 6.)
+            {
+                iter = map_->map_points_.erase(iter);
+                continue;
+            }
+            if (iter->second->good_ == false)
+            {
+                // TODO try triangulate this map point
+            }
+            iter++;
+        }
+
+        if (match_2dkp_index_.size() < 100)
+            addMapPoints();
+        if (map_->map_points_.size() > 1000)
+        {
+            // TODO map is too large, remove some one
+            map_point_erase_ratio_ += 0.05;
+        }
+        else
+            map_point_erase_ratio_ = 0.1;
+        cout << "map points: " << map_->map_points_.size() << endl;
+    }
+
+    double VisualOdometry::getViewAngle(Frame::Ptr frame, MapPoint::Ptr point)
+    {
+        Vector3d n = point->pos_ - frame->getCamCenter();
         n.normalize();
-        MapPoint::Ptr map_point = MapPoint::createMapPoint(
-            p_world, n, descriptors_curr_.row(i).clone(), curr_.get()
-        );
-        map_->insertMapPoint( map_point );
+        return acos(n.transpose() * point->norm_);
     }
-}
-
-void VisualOdometry::optimizeMap()
-{
-    // remove the hardly seen and no visible points 
-    for ( auto iter = map_->map_points_.begin(); iter != map_->map_points_.end(); )
-    {
-        if ( !curr_->isInFrame(iter->second->pos_) )
-        {
-            iter = map_->map_points_.erase(iter);
-            continue;
-        }
-        float match_ratio = float(iter->second->matched_times_)/iter->second->visible_times_;
-        if ( match_ratio < map_point_erase_ratio_ )
-        {
-            iter = map_->map_points_.erase(iter);
-            continue;
-        }
-        
-        double angle = getViewAngle( curr_, iter->second );
-        if ( angle > M_PI/6. )
-        {
-            iter = map_->map_points_.erase(iter);
-            continue;
-        }
-        if ( iter->second->good_ == false )
-        {
-            // TODO try triangulate this map point 
-        }
-        iter++;
-    }
-    
-    if ( match_2dkp_index_.size()<100 )
-        addMapPoints();
-    if ( map_->map_points_.size() > 1000 )  
-    {
-        // TODO map is too large, remove some one 
-        map_point_erase_ratio_ += 0.05;
-    }
-    else 
-        map_point_erase_ratio_ = 0.1;
-    cout<<"map points: "<<map_->map_points_.size()<<endl;
-}
-
-double VisualOdometry::getViewAngle ( Frame::Ptr frame, MapPoint::Ptr point )
-{
-    Vector3d n = point->pos_ - frame->getCamCenter();
-    n.normalize();
-    return acos( n.transpose()*point->norm_ );
-}
-
 
 }

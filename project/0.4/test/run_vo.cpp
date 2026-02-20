@@ -57,7 +57,6 @@ int main ( int argc, char** argv )
     camera_coor.setRenderingProperty ( cv::viz::LINE_WIDTH, 1.0 );
     vis.showWidget ( "World", world_coor );
     vis.showWidget ( "Camera", camera_coor );
-
     cout<<"read total "<<rgb_files.size() <<" entries"<<endl;
     for ( int i=0; i<rgb_files.size(); i++ )
     {
@@ -83,9 +82,9 @@ int main ( int argc, char** argv )
         // show the map and the camera pose
         cv::Affine3d M (
             cv::Affine3d::Mat3 (
-                Twc.rotation_matrix() ( 0,0 ), Twc.rotation_matrix() ( 0,1 ), Twc.rotation_matrix() ( 0,2 ),
-                Twc.rotation_matrix() ( 1,0 ), Twc.rotation_matrix() ( 1,1 ), Twc.rotation_matrix() ( 1,2 ),
-                Twc.rotation_matrix() ( 2,0 ), Twc.rotation_matrix() ( 2,1 ), Twc.rotation_matrix() ( 2,2 )
+                Twc.rotationMatrix() ( 0,0 ), Twc.rotationMatrix() ( 0,1 ), Twc.rotationMatrix() ( 0,2 ),
+                Twc.rotationMatrix() ( 1,0 ), Twc.rotationMatrix() ( 1,1 ), Twc.rotationMatrix() ( 1,2 ),
+                Twc.rotationMatrix() ( 2,0 ), Twc.rotationMatrix() ( 2,1 ), Twc.rotationMatrix() ( 2,2 )
             ),
             cv::Affine3d::Vec3 (
                 Twc.translation() ( 0,0 ), Twc.translation() ( 1,0 ), Twc.translation() ( 2,0 )
@@ -103,7 +102,7 @@ int main ( int argc, char** argv )
         cv::imshow ( "image", img_show );
         cv::waitKey ( 1 );
         vis.setWidgetPose ( "Camera", M );
-        vis.spinOnce ( 1, false );
+        vis.spinOnce ( 1, true);
         cout<<endl;
     }
 
