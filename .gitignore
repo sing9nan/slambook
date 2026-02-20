@@ -1,6 +1,6 @@
 *build*
 *.out
-*3rdpart*
+*3rdparty*
 CMakeCache.txt
 CMaeFiles
 cmake_install.cmake
